@@ -89,4 +89,12 @@ Once running, the API is available at `http://localhost:8000`.
 * **Query the Agent:** Call `POST /ask` with your query to trigger the LangGraph RAG workflow.
 
 ## 🚀 Deployment
+## 🌐 Interactive Demo
+
+* **Static Live Demo (`docs/index.html`):** Works immediately out of the box using a client-side **Hybrid BM25 + Semantic → RRF → Reranker → Grader & Query Rewrite** engine indexed over all 8 policy PDFs in `data/documents/`, complete with page citations, a document inspector, and an expandable LangGraph execution trace.
+* **Live Backend Mode:** Open **Backend API** in the header (or append `?api=https://your-fastapi-url`) to connect `docs/index.html` to a running FastAPI deployment (`/health`, `/ingest`, `/ask`).
+
+## 🚀 Deployment
 For a live portfolio demo, deploy the Dockerized container to an always-on cloud service (like AWS ECS, Render, or Railway) using managed PostgreSQL (with pgvector extension enabled) and managed Redis. Update your environment variables accordingly using the `.env.example` structure.
+
+The static frontend in `docs/` can be served directly via **GitHub Pages** (`.github/workflows/pages.yml`) or **Vercel** (`vercel.json`).
