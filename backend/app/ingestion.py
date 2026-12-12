@@ -4,7 +4,7 @@ from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 
-DATA_DIR = Path("data/documents")
+DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "documents"
 
 text_splitter = RecursiveCharacterTextSplitter(
     chunk_size=800,

@@ -1,12 +1,12 @@
 services:
   api:
-    build: .
+    build: ./backend
     env_file:
-      - .env
+      - ./backend/.env
     ports:
       - "8000:8000"
     volumes:
-      - ./data:/app/data
+      - ./backend/data:/app/data
     depends_on:
       - postgres
       - redis

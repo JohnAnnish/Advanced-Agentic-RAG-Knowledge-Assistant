@@ -52,7 +52,7 @@ def ingest():
     if not documents:
         return {
             "status": "error",
-            "message": "No PDFs found in data/documents/",
+            "message": "No PDFs found in the backend's data/documents/ directory.",
         }
 
     vector_store = FAISS.from_documents(

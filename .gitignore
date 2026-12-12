@@ -3,5 +3,5 @@ __pycache__/
 *.pyc
 .venv/
 .pytest_cache/
-data/documents/*
-!data/README.md
+**/data/documents/*
+.activity_log
