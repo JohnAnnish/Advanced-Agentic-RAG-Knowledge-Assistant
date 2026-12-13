@@ -29,6 +29,17 @@ jobs:
       - name: Run container health smoke test (no Gemini calls)
         run: |
           docker run -d --name agentic-rag-test -p 10000:10000 -e PORT=10000 agentic-rag-verification
-          curl --retry 15 --retry-connrefused --retry-delay 2 -fsS http://localhost:10000/health
+          healthy=0
+          for i in $(seq 1 45); do
+            if curl --max-time 3 -fsS http://localhost:10000/health; then
+              healthy=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$healthy" -ne 1 ]; then
+            docker logs agentic-rag-test
+            exit 1
+          fi
           docker exec agentic-rag-test python -c 'import faiss; import langchain_google_genai; print("FAISS and Gemini integration load successfully")'
           docker rm -f agentic-rag-test
