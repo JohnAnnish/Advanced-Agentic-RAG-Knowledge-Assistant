@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Advanced Agentic RAG Knowledge Assistant — Interactive Demo</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f172a'/%3E%3Cpath d='M18 22h28M18 32h20M18 42h24' stroke='%2360a5fa' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <meta name="description" content="Interactive demo of the LangGraph Agentic RAG pipeline with Hybrid Retrieval (BM25 + Vector), Reciprocal Rank Fusion, Cross-Encoder Reranking, Self-Reflective Grading, and Query Rewriting." />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="min-h-screen h-screen flex flex-col font-sans antialiased selection:bg-blue-500/30">
+
+  <!-- Top Navigation -->
+  <header class="border-b border-slate-800/80 bg-slate-950/75 backdrop-blur-md px-4 sm:px-6 py-3 shrink-0 z-20">
+    <div class="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-blue-500/15 border border-blue-400/30 flex items-center justify-center text-blue-400 shrink-0">
+          <i class="fas fa-diagram-project"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <h1 class="text-sm sm:text-base font-semibold text-white truncate">Agentic RAG Assistant</h1>
+            <span id="modeBadge" class="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+              Interactive Demo (8 Policy PDFs)
+            </span>
+          </div>
+          <p class="text-xs text-slate-400 hidden sm:block">
+            LangGraph · Hybrid BM25 + Semantic · RRF · Reranker · Grader &amp; Query Rewrite
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button onclick="openDocsModal()" class="text-xs sm:text-sm px-3 py-1.5 rounded-lg border border-slate-700/80 bg-slate-900/80 hover:bg-slate-800 text-slate-200 transition flex items-center gap-2">
+          <i class="fas fa-folder-open text-blue-400"></i>
+          <span>Knowledge Base <span class="text-slate-400">(8)</span></span>
+        </button>
+        <button onclick="toggleSettings()" id="settingsBtn" class="text-xs sm:text-sm px-3 py-1.5 rounded-lg border border-slate-700/80 bg-slate-900/80 hover:bg-slate-800 text-slate-200 transition flex items-center gap-2">
+          <i class="fas fa-sliders text-slate-400"></i>
+          <span class="hidden sm:inline">Backend API</span>
+        </button>
+        <button onclick="resetChat()" title="Clear conversation" class="text-xs sm:text-sm px-2.5 py-1.5 rounded-lg border border-slate-700/80 bg-slate-900/80 hover:bg-slate-800 text-slate-300 transition">
+          <i class="fas fa-rotate-right"></i>
+        </button>
+        <a href="https://github.com/JohnAnnish/Advanced-Agentic-RAG-Knowledge-Assistant" target="_blank" rel="noreferrer" title="View source on GitHub" class="text-xs sm:text-sm px-2.5 py-1.5 rounded-lg border border-slate-700/80 bg-slate-900/80 hover:bg-slate-800 text-slate-300 transition">
+          <i class="fab fa-github"></i>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Optional Live Backend Connection Panel -->
+  <section id="settingsPanel" class="hidden border-b border-slate-800 bg-slate-900/95 px-4 sm:px-6 py-4 shrink-0">
+    <div class="max-w-5xl mx-auto space-y-3">
+      <div class="flex flex-col md:flex-row md:items-end gap-3">
+        <div class="flex-1">
+          <label for="apiUrl" class="block text-xs font-medium text-slate-300 mb-1">
+            Optional FastAPI Backend URL <span class="text-slate-500">(leave empty or offline to use built-in client RAG engine)</span>
+          </label>
+          <input
+            type="url"
+            id="apiUrl"
+            placeholder="https://your-agentic-rag-api.onrender.com"
+            class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+          />
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button onclick="connectBackend()" id="connectBtn" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-medium transition">
+            Connect Live API
+          </button>
+          <button onclick="ingestBackend()" id="ingestBtn" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-medium transition flex items-center gap-2">
+            <i class="fas fa-database"></i>
+            <span>Run /ingest</span>
+          </button>
+          <button onclick="useClientDemo()" class="px-3 py-2 rounded-lg border border-slate-700 hover:bg-slate-800 text-slate-300 text-xs sm:text-sm transition">
+            Use Built-in Demo
+          </button>
+        </div>
+      </div>
+      <p id="settingsMsg" class="text-xs hidden"></p>
+    </div>
+  </section>
+
+  <!-- Main Chat Container -->
+  <main id="chatBox" class="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
+    <div id="messageList" class="max-w-4xl mx-auto space-y-5">
+      <!-- Welcome Card -->
+      <div class="glass-card rounded-2xl p-5 shadow-xl">
+        <div class="flex items-start gap-3.5">
+          <div class="w-9 h-9 rounded-xl bg-blue-500/20 border border-blue-400/30 flex items-center justify-center text-blue-300 shrink-0 mt-0.5">
+            <i class="fas fa-robot"></i>
+          </div>
+          <div class="space-y-3 min-w-0 flex-1">
+            <div>
+              <h2 class="text-sm sm:text-base font-semibold text-white">Ready to query Northstar Technologies policies</h2>
+              <p class="text-sm text-slate-300 mt-1 leading-relaxed">
+                The browser demo searches a snapshot of <strong class="text-white">8 policy PDFs</strong> from <code class="text-xs bg-slate-800 px-1.5 py-0.5 rounded text-blue-300">backend/data/documents/</code>. Ask a question to see page citations and the simulated retrieval steps, or connect the Backend API to query your own indexed PDFs.
+              </p>
+            </div>
+
+            <!-- Sample Queries -->
+            <div>
+              <p class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold mb-2">Try a sample query</p>
+              <div class="flex flex-wrap gap-2">
+                <button onclick="askSample(this.dataset.q)" data-q="What are the working hours and remote work policy?" class="text-left text-xs px-3 py-1.5 rounded-full bg-slate-800/90 hover:bg-blue-600/30 border border-slate-700 hover:border-blue-400/50 text-slate-200 transition">
+                  Working hours &amp; WFH policy
+                </button>
+                <button onclick="askSample(this.dataset.q)" data-q="How much can I claim for meals, hotel stay, and annual learning allowance?" class="text-left text-xs px-3 py-1.5 rounded-full bg-slate-800/90 hover:bg-blue-600/30 border border-slate-700 hover:border-blue-400/50 text-slate-200 transition">
+                  Meals, hotel &amp; learning allowance
+                </button>
+                <button onclick="askSample(this.dataset.q)" data-q="What are the password rules, MFA requirements, and device security policies?" class="text-left text-xs px-3 py-1.5 rounded-full bg-slate-800/90 hover:bg-blue-600/30 border border-slate-700 hover:border-blue-400/50 text-slate-200 transition">
+                  Password, MFA &amp; device security
+                </button>
+                <button onclick="askSample(this.dataset.q)" data-q="Can I carry forward unused PTO and how long is the probation period?" class="text-left text-xs px-3 py-1.5 rounded-full bg-slate-800/90 hover:bg-blue-600/30 border border-slate-700 hover:border-blue-400/50 text-slate-200 transition">
+                  Leave carry-forward &amp; probation
+                </button>
+                <button onclick="askSample(this.dataset.q)" data-q="Can I do WFH and expense lunch or courses?" class="text-left text-xs px-3 py-1.5 rounded-full bg-slate-800/90 hover:bg-blue-600/30 border border-slate-700 hover:border-blue-400/50 text-slate-200 transition">
+                  WFH, lunch &amp; courses (triggers query rewrite)
+                </button>
+                <button onclick="askSample(this.dataset.q)" data-q="Can I expense cryptocurrency or Mars tickets?" class="text-left text-xs px-3 py-1.5 rounded-full bg-slate-800/90 hover:bg-amber-600/20 border border-slate-700 hover:border-amber-400/50 text-amber-200 transition">
+                  Out-of-scope test (guardrail)
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Input Bar -->
+  <footer class="border-t border-slate-800/80 bg-slate-950/85 backdrop-blur-md px-4 sm:px-6 py-3.5 shrink-0">
+    <form onsubmit="handleSubmit(event)" class="max-w-4xl mx-auto flex items-center gap-2.5">
+      <div class="relative flex-1">
+        <input
+          type="text"
+          id="userInput"
+          autocomplete="off"
+          placeholder="Ask about leave, expenses, travel, benefits, onboarding, or IT security..."
+          class="w-full rounded-xl bg-slate-900 border border-slate-700/90 pl-4 pr-12 py-3 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/40"
+        />
+        <button
+          type="submit"
+          id="sendBtn"
+          aria-label="Send message"
+          class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white flex items-center justify-center transition"
+        >
+          <i class="fas fa-arrow-up text-xs"></i>
+        </button>
+      </div>
+    </form>
+  </footer>
+
+  <!-- Knowledge Base Modal -->
+  <div id="docsModal" onclick="if (event.target === this) closeDocsModal()" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm p-4 sm:p-6 flex items-center justify-center">
+    <div class="glass-card rounded-2xl max-w-4xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-semibold text-white">Indexed Knowledge Base (8 PDFs)</h3>
+          <p class="text-xs text-slate-400">Northstar Technologies Pvt. Ltd. — verbatim chunks from <code class="text-blue-300">backend/data/documents/</code></p>
+        </div>
+        <button onclick="closeDocsModal()" class="w-8 h-8 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center">
+          <i class="fas fa-xmark"></i>
+        </button>
+      </div>
+      <div id="docsModalBody" class="p-5 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+    </div>
+  </div>
+
+  <script src="./corpus.js"></script>
+  <script src="./demo.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

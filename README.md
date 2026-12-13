@@ -1,100 +1,72 @@
 # Advanced Agentic RAG Knowledge Assistant
 
-A portfolio-ready, production-grade Agentic Retrieval-Augmented Generation (RAG) system built with **FastAPI** and **LangGraph**. This system implements a self-reflective, self-correcting agent workflow using advanced hybrid retrieval techniques.
+Ask questions about policy PDFs and get answers with filename and page citations. Try the browser demo on its own, or connect it to the FastAPI server for live retrieval and generation.
 
-## 🌟 Key Features
+## Where to make changes
 
-* **Agentic Orchestration (LangGraph):** State-machine based routing that grades retrieval results, rewrites queries if needed, and iteratively searches until high-quality context is found.
-* **Hybrid Retrieval:** Combines semantic Vector Search and keyword-based BM25 search.
-* **Reciprocal Rank Fusion (RRF):** Intelligently merges results from dense and sparse retrieval methods.
-* **Cross-Encoder Reranking:** Re-ranks the fused candidates using `BAAI/bge-reranker-base` to surface the absolute most relevant chunks.
-* **Self-Reflective Grading:** Uses an LLM structured output to grade whether retrieved documents are actually relevant to the user query.
-* **Query Rewriting:** Automatically reformulates poor queries based on context gaps to try searching again.
-* **Robust Infrastructure:** Uses **PostgreSQL + pgvector** for persistent embeddings and vector similarity search, and **Redis** for semantic caching.
-* **Containerized:** Fully deployable using Docker Compose.
+| I want to change… | Open |
+| --- | --- |
+| The chat page or its styling | [frontend/index.html](frontend/index.html) and [frontend/styles.css](frontend/styles.css) |
+| Chat interactions and API calls | [frontend/app.js](frontend/app.js) |
+| The browser-only search simulation or its sample text | [frontend/demo.js](frontend/demo.js) and [frontend/corpus.js](frontend/corpus.js) |
+| The FastAPI endpoints | [backend/app/main.py](backend/app/main.py) |
+| PDF loading and chunking | [backend/app/ingestion.py](backend/app/ingestion.py) and [backend/data/documents/](backend/data/documents/) |
+| Search, reranking and the LangGraph workflow | [backend/app/retrieval.py](backend/app/retrieval.py) and [backend/app/agent.py](backend/app/agent.py) |
+| Models and settings | [backend/app/llm.py](backend/app/llm.py), [backend/app/config.py](backend/app/config.py) and [backend/.env.example](backend/.env.example) |
+| API tests | [backend/tests/](backend/tests/) |
+| Hosting and deployment | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
 
----
+## Run the frontend
 
-## 🏛️ Architecture Workflow
+From the repository root, start a static server with Python 3.
 
-The following diagram illustrates the agentic decision-making loop and the advanced retrieval pipeline:
-
-```mermaid
-stateDiagram-v2
-    [*] --> API_Endpoint: User Query
-    
-    state "Agentic RAG Pipeline (LangGraph)" as LangGraph {
-        API_Endpoint --> Check_Cache: Check Redis Cache
-        Check_Cache --> Retrieve: Cache Miss
-        
-        state Retrieve {
-            direction TB
-            VectorSearch(pgvector)
-            BM25Search(Keyword)
-            RRF(Reciprocal Rank Fusion)
-            Reranker(CrossEncoder)
-            
-            VectorSearch --> RRF
-            BM25Search --> RRF
-            RRF --> Reranker
-        }
-        
-        Retrieve --> Grade
-        
-        state "LLM Grader" as Grade
-        Grade --> Generate: Relevant Context (Yes)
-        Grade --> Rewrite: Irrelevant Context (No)
-        
-        Rewrite --> Retrieve: New Query
-        Generate --> Check_Cache: Save to Redis Cache
-    }
-    
-    Check_Cache --> [*]: Cache Hit
-    Generate --> [*]: Final Answer + Citations
+```sh
+python -m http.server 5500 --directory frontend
 ```
 
-## 🛠️ Technology Stack
+Open [localhost:5500](http://localhost:5500) and click a sample question. The built-in demo searches a snapshot of eight policies in your browser. It needs no API key. Adding PDFs to the backend does not update this snapshot.
 
-* **API & Orchestration:** FastAPI, LangChain, LangGraph
-* **Vector Database:** PostgreSQL with pgvector (fallback to FAISS for local CPU dev)
-* **Caching:** Redis
-* **Embedding & Reranking:** OpenAI Embeddings, Sentence-Transformers (BGE-Reranker)
-* **Keyword Search:** rank-bm25
-* **Evaluation Framework:** RAGAS ready
+## Connect the backend
 
-## 🚀 Getting Started
+1. Copy `backend/.env.example` to `backend/.env`. If upgrading from the old layout, move your existing root `.env` and any personal PDFs into `backend/.env` and `backend/data/documents/` respectively.
+2. Set `OPENAI_API_KEY` in `backend/.env`. Keep the key out of the frontend. Live ingestion and questions use your OpenAI account and may incur charges.
+3. In another terminal at the repository root, start Docker Compose.
 
-### 1. Prerequisites
-* Docker and Docker Compose installed
-* OpenAI API Key
-
-### 2. Local Setup
-1. Clone the repository and navigate into the project directory.
-2. Copy the environment template:
-   ```bash
-   cp .env.example .env
-   ```
-3. Add your `OPENAI_API_KEY` to the `.env` file.
-4. Place any PDF documents you want to ingest into `data/documents/`.
-5. Start the full infrastructure (API, PostgreSQL, Redis) via Docker:
-   ```bash
+   ```sh
    docker compose up --build
    ```
 
-### 3. Usage
-Once running, the API is available at `http://localhost:8000`.
+4. Check [API health](http://localhost:8000/health) or open [Swagger UI](http://localhost:8000/docs).
+5. In the frontend, open **Backend API**, enter `http://localhost:8000`, click **Connect Live API**, then **Run /ingest**. Wait for indexing to finish before asking a question.
 
-* **Interactive API Docs:** Open `http://localhost:8000/docs` (Swagger UI) to test endpoints directly.
-* **Ingest Data:** Call `POST /ingest` to process, chunk, embed, and index your documents into PostgreSQL/pgvector.
-* **Query the Agent:** Call `POST /ask` with your query to trigger the LangGraph RAG workflow.
+### Test the backend locally
 
-## 🚀 Deployment
-## 🌐 Interactive Demo
+In a Python 3.11 virtual environment, run these commands from the repository root. The health check uses test settings and makes no OpenAI requests.
 
-* **Static Live Demo (`docs/index.html`):** Works immediately out of the box using a client-side **Hybrid BM25 + Semantic → RRF → Reranker → Grader & Query Rewrite** engine indexed over all 8 policy PDFs in `data/documents/`, complete with page citations, a document inspector, and an expandable LangGraph execution trace.
-* **Live Backend Mode:** Open **Backend API** in the header (or append `?api=https://your-fastapi-url`) to connect `docs/index.html` to a running FastAPI deployment (`/health`, `/ingest`, `/ask`).
+```sh
+cd backend
+python -m pip install -r requirements.txt pytest httpx
+python -m pytest
+```
 
-## 🚀 Deployment
-For a live portfolio demo, deploy the Dockerized container to an always-on cloud service (like AWS ECS, Render, or Railway) using managed PostgreSQL (with pgvector extension enabled) and managed Redis. Update your environment variables accordingly using the `.env.example` structure.
+## How a live question works
 
-The static frontend in `docs/` can be served directly via **GitHub Pages** (`.github/workflows/pages.yml`) or **Vercel** (`vercel.json`).
+`POST /ingest` splits PDFs into chunks, embeds them with OpenAI and builds FAISS and BM25 indexes in memory. Run it again after restarting the API or changing the PDFs.
+
+`POST /ask` accepts a JSON body such as `{"question":"What are the working hours?"}`. LangGraph coordinates the following steps.
+
+```mermaid
+flowchart TD
+    Q[Question] --> V[FAISS vector search]
+    Q --> B[BM25 keyword search]
+    V --> F[Reciprocal rank fusion]
+    B --> F
+    F --> R[Cross-encoder reranking]
+    R --> G{LLM relevance check}
+    G -->|Sufficient or retry limit reached| A[Answer with citations]
+    G -->|Insufficient and retries left| W[Rewrite question]
+    W --> V
+    W --> B
+```
+
+Compose also starts PostgreSQL with pgvector and Redis. The current API uses FAISS for vector search and leaves server-side caching disabled.

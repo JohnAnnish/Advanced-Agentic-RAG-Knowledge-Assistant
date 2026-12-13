@@ -1,13 +1,8 @@
-app/
-data/
-tests/
-requirements.txt
-Dockerfile
+backend/
+docs/
 docker-compose.yml
 render.yaml
-DEPLOYMENT.md
 README.md
 .activity_log
 .env
-.env.example
 .github/
