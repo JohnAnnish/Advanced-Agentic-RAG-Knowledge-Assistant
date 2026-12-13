@@ -38,10 +38,29 @@ def main():
     if len(sys.argv) != 2:
         raise SystemExit("Usage: python scripts/e2e_check.py https://ACTUAL-RENDER-URL")
     base = sys.argv[1].rstrip("/")
+    EXPECTED_FACTS = {
+        "HR_Employee_Handbook.pdf": ["9", "6"],
+        "HR_Leave_Policy.pdf": ["5", "march"],
+        "HR_Recruitment_Policy.pdf": ["six", "6"],
+        "IT_Security_Policy.pdf": ["immediate"],
+        "IT_Acceptable_Use_Policy.pdf": ["approv"],
+        "Finance_Expense_Policy.pdf": ["30"],
+        "Finance_Travel_Reimbursement.pdf": ["approv"],
+        "Benefits_Handbook.pdf": ["25,000"],
+    }
     failures = []
     for expected_pdf, question in QUESTIONS.items():
         try:
             result = ask(base, question)
+            # Verify actual generated answer content, not just the existence of citations.
+            answer_text = result.get("answer", "").lower()
+            anchors = EXPECTED_FACTS[expected_pdf]
+            if expected_pdf == "HR_Recruitment_Policy.pdf":
+                valid = any(anchor in answer_text for anchor in anchors)
+            else:
+                valid = all(anchor in answer_text for anchor in anchors)
+            if not valid:
+                raise AssertionError("Answer missed expected facts: " + str(anchors))
             sources = result.get("sources", [])
             if not any(s.get("source", "").endswith(expected_pdf) for s in sources):
                 raise AssertionError("Expected source absent from actual model's cited documents: " + str(sources))
