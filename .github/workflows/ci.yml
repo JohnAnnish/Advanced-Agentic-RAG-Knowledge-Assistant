@@ -30,4 +30,5 @@ jobs:
         run: |
           docker run -d --name agentic-rag-test -p 10000:10000 -e PORT=10000 agentic-rag-verification
           curl --retry 15 --retry-connrefused --retry-delay 2 -fsS http://localhost:10000/health
+          docker exec agentic-rag-test python -c 'import faiss; import langchain_google_genai; print("FAISS and Gemini integration load successfully")'
           docker rm -f agentic-rag-test
