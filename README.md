@@ -2,6 +2,12 @@
 
 **Real Gemini-powered RAG — no browser simulation.** The existing GitHub Pages design is retained. The frontend calls FastAPI on Render, and the backend reads eight real PDF files under `backend/data/documents/`.
 
+## Live Demo
+
+[Launch the Advanced Agentic RAG Knowledge Assistant](https://johnannish.github.io/Advanced-Agentic-RAG-Knowledge-Assistant/)
+
+The free backend may take longer to respond after inactivity.
+
 ## Architecture
 
 ```mermaid
