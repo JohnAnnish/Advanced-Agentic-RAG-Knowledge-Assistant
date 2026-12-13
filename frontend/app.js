@@ -3,23 +3,15 @@
 // =========================================================================
 let liveApiUrl = null;
 
-document.addEventListener("DOMContentLoaded", () => {
-  renderDocsModal();
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeDocsModal();
-  });
-  const params = new URLSearchParams(window.location.search);
-  const paramApi = params.get("api");
-  const savedUrl = localStorage.getItem("rag_api_url");
-  const candidate = paramApi || savedUrl;
-
-  if (candidate && !candidate.includes("localhost") && !candidate.includes("127.0.0.1")) {
-    document.getElementById("apiUrl").value = candidate;
-    verifyAndActivateBackend(candidate, true);
-  } else if (savedUrl) {
-    document.getElementById("apiUrl").value = savedUrl;
-  }
-});
+function frontendInit(){
+  document.addEventListener("keydown",function(e){if(e.key==="Escape")closeDocsModal()});
+  const params=new URLSearchParams(window.location.search);
+  const candidate=params.get("api")||localStorage.getItem("rag_api_url")||window.RAG_API_BASE_URL||"";
+  document.getElementById("apiUrl").value=candidate;
+  if(candidate)verifyAndActivateBackend(candidate,true);
+  else setModeBadge(false,"Backend not configured");
+}
+document.addEventListener("DOMContentLoaded",frontendInit);
 
 function escapeHtml(str) {
   return String(str)
@@ -38,15 +30,12 @@ function formatMarkdownSafe(text) {
   return safe;
 }
 
-function setModeBadge(isLive, label) {
-  const badge = document.getElementById("modeBadge");
-  if (isLive) {
-    badge.className = "inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30";
-    badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse"></span> ${escapeHtml(label)}`;
-  } else {
-    badge.className = "inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30";
-    badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> ${escapeHtml(label)}`;
-  }
+function setModeBadge(isLive,label){
+  const badge=document.getElementById("modeBadge");
+  badge.className=isLive
+    ?"inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+    :"inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30";
+  badge.textContent=label;
 }
 
 function toggleSettings() {
@@ -60,115 +49,62 @@ function showSettingsMsg(msg, isError = false) {
   el.classList.remove("hidden");
 }
 
-async function verifyAndActivateBackend(rawUrl, silent = false) {
-  const clean = rawUrl.trim().replace(/\/+$/, "");
-  if (!clean) return;
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
-    const res = await fetch(`${clean}/health`, { signal: controller.signal });
-    clearTimeout(timer);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    liveApiUrl = clean;
-    localStorage.setItem("rag_api_url", clean);
-    setModeBadge(true, "Live FastAPI Connected");
-    if (!silent) showSettingsMsg(`Connected to ${clean} (/health OK).`);
-  } catch (err) {
-    liveApiUrl = null;
-    setModeBadge(false, "Interactive Demo (8 Policy PDFs)");
-    if (!silent) {
-      showSettingsMsg(`Could not reach ${clean}/health (${err.message}). Staying in built-in Interactive Demo mode.`, true);
-    }
+async function verifyAndActivateBackend(rawUrl,silent=false){
+  const url=rawUrl.trim().replace(/\/+$/,"");
+  if(!/^https:\/\//.test(url)&&!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(url)){
+    showSettingsMsg("Use a Render HTTPS URL.",true);
+    return false;
   }
+  setModeBadge(false,"Connecting to Gemini backend...");
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),90000);
+  try{
+    const response=await fetch(url+"/health",{signal:controller.signal});
+    if(!response.ok)throw new Error("HTTP "+response.status);
+    const status=await response.json();
+    if(!status.configured)throw new Error("Gemini API key not set on the backend");
+    liveApiUrl=url;
+    localStorage.setItem("rag_api_url",url);
+    setModeBadge(true,"Gemini AI Connected");
+    if(!silent)showSettingsMsg("Connected to FastAPI with "+status.documents+" source PDFs.");
+    return true;
+  }catch(error){
+    liveApiUrl=null;
+    setModeBadge(false,"AI backend unavailable");
+    showSettingsMsg("Backend unavailable: "+error.message+". No simulated answers will be generated.",true);
+    return false;
+  }finally{clearTimeout(timer)}
 }
 
-function connectBackend() {
-  const url = document.getElementById("apiUrl").value;
-  if (!url.trim()) {
-    useClientDemo();
-    return;
-  }
-  verifyAndActivateBackend(url, false);
+function connectBackend(){
+  const url=document.getElementById("apiUrl").value.trim();
+  if(!url){showSettingsMsg("Enter your Render backend URL.",true);return;}
+  verifyAndActivateBackend(url);
 }
 
-function useClientDemo() {
-  liveApiUrl = null;
-  localStorage.removeItem("rag_api_url");
-  setModeBadge(false, "Interactive Demo (8 Policy PDFs)");
-  showSettingsMsg("Switched to built-in Interactive Demo engine over all 8 Northstar PDFs.");
+async function ingestBackend(){
+  if(!liveApiUrl){showSettingsMsg("Connect to the backend first.",true);return;}
+  const button=document.getElementById("ingestBtn");
+  button.disabled=true;
+  try{
+    const response=await fetch(liveApiUrl+"/health");
+    if(!response.ok)throw new Error("HTTP "+response.status);
+    const status=await response.json();
+    showSettingsMsg(status.indexed
+      ?"Vector index is active. Source PDFs: "+status.documents
+      :"Index will be created automatically on the first question. Source PDFs: "+status.documents);
+  }catch(error){showSettingsMsg(error.message,true)}
+  finally{button.disabled=false}
 }
 
-async function ingestBackend() {
-  if (!liveApiUrl) {
-    showSettingsMsg(`The demo already has ${CORPUS.length} sample chunks indexed. Connect to a live FastAPI URL first to run /ingest.`);
-    return;
-  }
-  const btn = document.getElementById("ingestBtn");
-  btn.disabled = true;
-  try {
-    const res = await fetch(`${liveApiUrl}/ingest`, { method: "POST" });
-    const data = await res.json();
-    if (data.status === "error") {
-      showSettingsMsg(`Remote /ingest failed: ${data.message}`, true);
-    } else {
-      showSettingsMsg(`Remote /ingest succeeded (${data.documents} chunks indexed).`);
-    }
-  } catch (err) {
-    showSettingsMsg(`Remote /ingest error: ${err.message}`, true);
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-function buildTraceHTML(trace) {
-  if (!trace) return "";
-  const cacheBadge = trace.cacheHit
-    ? `<span class="trace-pill text-[11px] px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">CACHE HIT · ${trace.latencyMs}ms</span>`
-    : `<span class="trace-pill text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">PASSES: ${trace.attempts} · ${trace.latencyMs}ms</span>`;
-
-  const gradeBadge = trace.grade === "yes"
-    ? `<span class="trace-pill text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">GRADER: RELEVANT</span>`
-    : `<span class="trace-pill text-[11px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">GRADER: INSUFFICIENT</span>`;
-
-  const stepRows = trace.steps.map(st => {
-    const chunksHtml = st.topChunks.map(c => `
-      <div class="flex items-center justify-between gap-2 text-[11px] py-1 border-t border-slate-800/80">
-        <span class="text-slate-300 truncate">${escapeHtml(c.source)} · <span class="text-slate-400">${escapeHtml(c.section)}</span></span>
-        <span class="trace-pill text-blue-300 shrink-0">score=${c.score.toFixed(2)} ${c.bm25Rank ? `BM25#${c.bm25Rank}` : ""}${c.vecRank ? ` Vec#${c.vecRank}` : ""}</span>
-      </div>
-    `).join("");
-
-    return `
-      <div class="rounded-lg bg-slate-950/70 border border-slate-800 p-2.5 space-y-1.5">
-        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <span class="font-semibold text-slate-200">Attempt ${st.attempt}: Retrieve (BM25 + Semantic → RRF → Rerank)</span>
-          <span class="trace-pill ${st.grade === "yes" ? "text-emerald-300" : "text-amber-300"}">grade=${st.grade} (top=${st.topScore.toFixed(2)})</span>
-        </div>
-        <div class="text-[11px] text-slate-400">Query: <span class="text-slate-200">"${escapeHtml(st.queryUsed)}"</span></div>
-        <div>${chunksHtml}</div>
-      </div>
-    `;
+function buildTraceHTML(trace){
+  if(!Array.isArray(trace)||!trace.length)return "";
+  const steps=trace.map(function(step,i){
+    const info=Object.entries(step).filter(([key])=>key!=="stage").map(([key,value])=>escapeHtml(key)+": "+escapeHtml(value)).join(" · ");
+    return '<div class="rounded-lg bg-slate-950/70 border border-slate-800 p-2.5 text-[11px]"><strong class="text-blue-300">'+
+      (i+1)+'. '+escapeHtml(String(step.stage).replace(/_/g," "))+'</strong><div class="text-slate-300 mt-1">'+info+'</div></div>';
   }).join("");
-
-  const rewriteNote = trace.rewrittenQuery
-    ? `<div class="text-[11px] text-amber-300/90"><i class="fas fa-arrows-rotate mr-1"></i> Triggered Query Rewrite → <code class="bg-slate-950 px-1.5 py-0.5 rounded text-amber-200">${escapeHtml(trace.rewrittenQuery)}</code></div>`
-    : "";
-
-  return `
-    <details class="mt-3 pt-3 border-t border-slate-800/90 group">
-      <summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 hover:text-slate-200 select-none">
-        <span class="flex items-center gap-1.5">
-          <i class="fas fa-chevron-right text-[10px] transition-transform group-open:rotate-90"></i>
-          <span>LangGraph Execution Trace</span>
-        </span>
-        <span class="flex items-center gap-1.5">${cacheBadge}${gradeBadge}</span>
-      </summary>
-      <div class="mt-3 space-y-2">
-        ${rewriteNote}
-        ${stepRows}
-      </div>
-    </details>
-  `;
+  return '<details class="mt-3 pt-3 border-t border-slate-800/90"><summary class="cursor-pointer text-xs text-slate-400">Actual LangGraph Execution Trace</summary><div class="mt-3 space-y-2">'+steps+'</div></details>';
 }
 
 function appendUserMessage(text) {
@@ -205,10 +141,15 @@ function removeLoader() {
   document.querySelectorAll(".message-loader").forEach(el => el.remove());
 }
 
-function appendAssistantMessage(answer, trace = null, sourceNote = null) {
+function appendAssistantMessage(answer, trace = null, sourceNote = null, sources = []) {
   const list = document.getElementById("messageList");
   const wrap = document.createElement("div");
   wrap.className = "flex items-start gap-3";
+  const sourceHtml = sources.length ? '<div class="text-xs mt-3 pt-2 border-t border-slate-800 text-blue-300">Sources: ' +
+    sources.map(src => '<a class="underline mr-2" target="_blank" rel="noopener noreferrer" href="' +
+      escapeHtml(liveApiUrl + '/documents/' + encodeURIComponent(src.source)) + '">' +
+      escapeHtml('[' + src.id + '] ' + src.source + ', page ' + src.page) + '</a>').join('') +
+    '</div>' : "";
   const noteHtml = sourceNote ? `<div class="text-[11px] text-slate-400 mt-2">${escapeHtml(sourceNote)}</div>` : "";
   wrap.innerHTML = `
     <div class="w-8 h-8 rounded-lg bg-blue-500/20 border border-blue-400/30 flex items-center justify-center text-blue-300 shrink-0 mt-0.5">
@@ -217,6 +158,7 @@ function appendAssistantMessage(answer, trace = null, sourceNote = null) {
     <div class="glass-card rounded-2xl rounded-tl-sm p-4 text-sm text-slate-200 leading-relaxed max-w-[90%] sm:max-w-[82%] shadow-lg">
       <div>${formatMarkdownSafe(answer)}</div>
       ${noteHtml}
+      ${sourceHtml}
       ${buildTraceHTML(trace)}
     </div>
   `;
@@ -240,47 +182,44 @@ function handleSubmit(e) {
   sendMessage();
 }
 
-async function sendMessage() {
-  const input = document.getElementById("userInput");
-  const btn = document.getElementById("sendBtn");
-  const question = input.value.trim();
-  if (!question) return;
-
-  input.value = "";
-  input.disabled = true;
-  btn.disabled = true;
+async function sendMessage(){
+  const input=document.getElementById("userInput");
+  const button=document.getElementById("sendBtn");
+  const question=input.value.trim();
+  if(!question)return;
+  input.value="";
+  input.disabled=true;
+  button.disabled=true;
   appendUserMessage(question);
   appendLoader();
-
-  try {
-    if (liveApiUrl) {
-      const res = await fetch(`${liveApiUrl}/ask`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question })
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      removeLoader();
-      appendAssistantMessage(data.answer, null, `Answered by live backend (${liveApiUrl})`);
-    } else {
-      await new Promise(r => setTimeout(r, 320));
-      const result = runLocalAgenticRag(question);
-      removeLoader();
-      appendAssistantMessage(result.answer, result);
+  try{
+    if(!liveApiUrl){
+      const url=document.getElementById("apiUrl").value.trim()||window.RAG_API_BASE_URL||"";
+      if(!url||!(await verifyAndActivateBackend(url,true)))throw new Error("Live backend is not connected. Configure the Render URL in Backend API.");
     }
-  } catch (err) {
-    // Automatic graceful fallback to built-in engine if live backend went offline
-    const result = runLocalAgenticRag(question);
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),150000);
+    let response;
+    try{
+      response=await fetch(liveApiUrl+"/ask",{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({question:question}),
+        signal:controller.signal,
+      });
+    }finally{clearTimeout(timer)}
+    let data={};
+    try{data=await response.json()}catch(e){}
+    if(!response.ok)throw new Error(data.detail||"Backend error HTTP "+response.status);
+    if(typeof data.answer!=="string")throw new Error("Invalid AI response");
     removeLoader();
-    appendAssistantMessage(
-      result.answer,
-      result,
-      `Live API unreachable (${err.message}); answered using built-in Client Demo engine.`
-    );
-  } finally {
-    input.disabled = false;
-    btn.disabled = false;
+    appendAssistantMessage(data.answer,data.trace,"Generated by the Gemini API",data.sources||[]);
+  }catch(error){
+    removeLoader();
+    appendAssistantMessage("Unable to answer: "+error.message,null,"No simulated answer was generated.");
+  }finally{
+    input.disabled=false;
+    button.disabled=false;
     input.focus();
   }
 }
@@ -295,46 +234,41 @@ function resetChat() {
 // =========================================================================
 // Knowledge Base Viewer Modal
 // =========================================================================
-function renderDocsModal() {
-  const byFile = new Map();
-  for (const chunk of CORPUS) {
-    if (!byFile.has(chunk.source)) byFile.set(chunk.source, []);
-    byFile.get(chunk.source).push(chunk);
-  }
-
-  const body = document.getElementById("docsModalBody");
-  body.innerHTML = "";
-  for (const [source, chunks] of byFile.entries()) {
-    const card = document.createElement("div");
-    card.className = "rounded-xl bg-slate-900/90 border border-slate-800 p-4 flex flex-col justify-between gap-3";
-    const sectionsHtml = chunks.map(c =>
-      `<div class="text-xs text-slate-300"><span class="text-blue-300 font-medium">${escapeHtml(c.section)}:</span> ${escapeHtml(c.content)}</div>`
-    ).join("");
-    card.innerHTML = `
-      <div class="space-y-2">
-        <div class="flex items-center justify-between gap-2">
-          <div class="font-semibold text-sm text-white flex items-center gap-2 truncate">
-            <i class="fas fa-file-pdf text-rose-400"></i>
-            <span class="truncate">${escapeHtml(source)}</span>
-          </div>
-          <span class="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 shrink-0">${escapeHtml(chunks[0].department)}</span>
-        </div>
-        <div class="space-y-1.5 max-h-44 overflow-y-auto pr-1">${sectionsHtml}</div>
-      </div>
-      <button class="ask-doc-btn text-xs text-left text-blue-300 hover:text-blue-200 font-medium pt-2 border-t border-slate-800">
-        <i class="fas fa-sparkles mr-1"></i> Ask about ${escapeHtml(source.replace(/_/g, " ").replace(".pdf", ""))} →
-      </button>
-    `;
-    card.querySelector(".ask-doc-btn").addEventListener("click", () => {
-      closeDocsModal();
-      askSample(`Summarize the key policies in ${source.replace(/_/g, " ").replace(".pdf", "")}`);
-    });
-    body.appendChild(card);
-  }
+async function renderDocsModal(){
+  const body=document.getElementById("docsModalBody");
+  body.textContent="Loading PDF catalog...";
+  if(!liveApiUrl){body.textContent="Connect to your live FastAPI backend to view documents.";return}
+  try{
+    const response=await fetch(liveApiUrl+"/documents");
+    if(!response.ok)throw new Error("HTTP "+response.status);
+    const result=await response.json();
+    body.innerHTML="";
+    for(const item of result.documents){
+      const card=document.createElement("div");
+      card.className="rounded-xl bg-slate-900/90 border border-slate-800 p-4 flex flex-col justify-between gap-3";
+      const source=String(item.source);
+      const heading=document.createElement("div");
+      heading.className="font-semibold text-sm text-white";
+      heading.textContent=source;
+      card.appendChild(heading);
+      const dept=document.createElement("div");
+      dept.className="text-xs text-slate-400";
+      dept.textContent=String(item.department||"General");
+      card.appendChild(dept);
+      const link=document.createElement("a");
+      link.className="text-xs text-blue-300 hover:underline";
+      link.textContent="Open source PDF →";
+      link.href=liveApiUrl+"/documents/"+encodeURIComponent(source);
+      link.target="_blank";link.rel="noopener noreferrer";
+      card.appendChild(link);
+      body.appendChild(card);
+    }
+  }catch(error){body.textContent="PDF catalog unavailable: "+error.message}
 }
 
 function openDocsModal() {
   document.getElementById("docsModal").classList.remove("hidden");
+  renderDocsModal();
 }
 
 function closeDocsModal() {
