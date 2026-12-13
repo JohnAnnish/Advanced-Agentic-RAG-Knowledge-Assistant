@@ -1,72 +1,81 @@
 # Advanced Agentic RAG Knowledge Assistant
 
-Ask questions about policy PDFs and get answers with filename and page citations. Try the browser demo on its own, or connect it to the FastAPI server for live retrieval and generation.
+**Real Gemini-powered RAG — no browser simulation.** The existing GitHub Pages design is retained. The frontend calls FastAPI on Render, and the backend reads eight real PDF files under `backend/data/documents/`.
 
-## Where to make changes
-
-| I want to change… | Open |
-| --- | --- |
-| The chat page or its styling | [frontend/index.html](frontend/index.html) and [frontend/styles.css](frontend/styles.css) |
-| Chat interactions and API calls | [frontend/app.js](frontend/app.js) |
-| The browser-only search simulation or its sample text | [frontend/demo.js](frontend/demo.js) and [frontend/corpus.js](frontend/corpus.js) |
-| The FastAPI endpoints | [backend/app/main.py](backend/app/main.py) |
-| PDF loading and chunking | [backend/app/ingestion.py](backend/app/ingestion.py) and [backend/data/documents/](backend/data/documents/) |
-| Search, reranking and the LangGraph workflow | [backend/app/retrieval.py](backend/app/retrieval.py) and [backend/app/agent.py](backend/app/agent.py) |
-| Models and settings | [backend/app/llm.py](backend/app/llm.py), [backend/app/config.py](backend/app/config.py) and [backend/.env.example](backend/.env.example) |
-| API tests | [backend/tests/](backend/tests/) |
-| Hosting and deployment | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
-
-## Run the frontend
-
-From the repository root, start a static server with Python 3.
-
-```sh
-python -m http.server 5500 --directory frontend
-```
-
-Open [localhost:5500](http://localhost:5500) and click a sample question. The built-in demo searches a snapshot of eight policies in your browser. It needs no API key. Adding PDFs to the backend does not update this snapshot.
-
-## Connect the backend
-
-1. Copy `backend/.env.example` to `backend/.env`. If upgrading from the old layout, move your existing root `.env` and any personal PDFs into `backend/.env` and `backend/data/documents/` respectively.
-2. Set `OPENAI_API_KEY` in `backend/.env`. Keep the key out of the frontend. Live ingestion and questions use your OpenAI account and may incur charges.
-3. In another terminal at the repository root, start Docker Compose.
-
-   ```sh
-   docker compose up --build
-   ```
-
-4. Check [API health](http://localhost:8000/health) or open [Swagger UI](http://localhost:8000/docs).
-5. In the frontend, open **Backend API**, enter `http://localhost:8000`, click **Connect Live API**, then **Run /ingest**. Wait for indexing to finish before asking a question.
-
-### Test the backend locally
-
-In a Python 3.11 virtual environment, run these commands from the repository root. The health check uses test settings and makes no OpenAI requests.
-
-```sh
-cd backend
-python -m pip install -r requirements.txt pytest httpx
-python -m pytest
-```
-
-## How a live question works
-
-`POST /ingest` splits PDFs into chunks, embeds them with OpenAI and builds FAISS and BM25 indexes in memory. Run it again after restarting the API or changing the PDFs.
-
-`POST /ask` accepts a JSON body such as `{"question":"What are the working hours?"}`. LangGraph coordinates the following steps.
+## Architecture
 
 ```mermaid
 flowchart TD
-    Q[Question] --> V[FAISS vector search]
-    Q --> B[BM25 keyword search]
-    V --> F[Reciprocal rank fusion]
-    B --> F
-    F --> R[Cross-encoder reranking]
-    R --> G{LLM relevance check}
-    G -->|Sufficient or retry limit reached| A[Answer with citations]
-    G -->|Insufficient and retries left| W[Rewrite question]
-    W --> V
-    W --> B
+    UI[GitHub Pages frontend] -->|POST /ask| API[Render Free FastAPI]
+    API --> IDX{Index available?}
+    IDX -->|No, or after restart| PDF[Load eight PDFs and Gemini embeddings]
+    PDF --> FAISS[FAISS vector index in memory]
+    PDF --> BM25[BM25 keyword index in memory]
+    IDX -->|Yes| SEARCH
+    FAISS --> SEARCH[LangGraph retrieve]
+    BM25 --> SEARCH
+    SEARCH --> RRF[RRF combines rankings]
+    RRF --> MMR[FAISS MMR semantic candidates]
+    MMR --> RR[Gemini AI reranker]
+    RR --> G{Gemini relevance grader}
+    G -->|Insufficient, retry available| REWRITE[Gemini query rewrite]
+    REWRITE --> SEARCH
+    G -->|Sufficient| GEN[Gemini grounded answer]
+    GEN --> CITES[Verified retrieved-source IDs and PDF links]
+    CITES --> UI
 ```
 
-Compose also starts PostgreSQL with pgvector and Redis. The current API uses FAISS for vector search and leaves server-side caching disabled.
+The LLM does the reranking, grading, optional rewriting and generation. BM25/RRF/FAISS are retrieval algorithms, **not simulated AI**. Retrieval traces contain only actions actually performed by the backend.
+
+## Models and cost
+
+- Generation / grading / reranking / rewrite: `gemini-3.8-flash` (Google Gemini Developer API free tier, subject to model availability and your account's quotas).
+- Embeddings: `models/gemini-embedding-001` (Google Developer API free tier).
+- No OpenAI, Redis, PostgreSQL, hosted vector DB, paid inference, or downloaded local neural reranker.
+- Render Free web service (512 MB) can **sleep after 15 minutes**. The next request wakes it, which can delay the first response. This is **not an always-awake backend**.
+- A public ₹0 demo depends on remaining within Google/Render/GitHub Pages free quotas. It has no uptime guarantee. **Do not add billing to the Gemini API project** if you want a strict zero-charge setup.
+
+Official references: https://ai.google.dev/gemini-api/docs/pricing , https://ai.google.dev/gemini-api/docs/rate-limits , https://render.com/docs/free
+
+## Local run
+
+1. Copy `backend/.env.example` to `backend/.env`, configure `GEMINI_API_KEY`.
+2. Run `docker compose up --build` from the repository root.
+3. Open `http://localhost:8000/health` and `http://localhost:8000/docs`.
+4. Serve frontend: `python -m http.server 5500 --directory frontend`.
+5. In Backend API settings, connect to `http://localhost:8000`. Ask a question — it indexes PDFs automatically on the first request.
+
+Indexing and answer generation require real Gemini API connectivity and quota. No text is hardcoded as an answer. `POST /ingest` is restricted by `INGEST_ADMIN_TOKEN`; public users do not need to invoke it.
+
+## Deployment
+
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Deploy Render first. Copy its **actual** URL into [frontend/config.js](frontend/config.js) and push that frontend configuration. GitHub Pages then uses the live backend automatically for all users.
+
+### Endpoints
+
+- `GET /health` — availability, configuration, index status and PDF count.
+- `GET /documents` — list source PDFs.
+- `GET /documents/{filename}` — view a real PDF.
+- `POST /ask` — `{"question":"..." }` returning `answer`, `sources`, `attempts`, and real `trace`.
+- `POST /ingest` — administrator-only reindex check, header `X-Ingest-Token` if configured.
+
+## Testing
+
+`cd backend && python -m pytest -q`
+
+The tests check health, PDF ingestion, retrieval ranking and error validation without making fake Gemini calls. They **do not prove model answer correctness**.
+
+For an actual public end-to-end test, after deployment and key setup:
+
+`python scripts/e2e_check.py https://YOUR-ACTUAL-RENDER-HOST.onrender.com`
+
+This runs eight previously untested questions against the **real backend**, asserts returned citation provenance, and requests linked source PDFs. If model quota is exhausted, the script reports failures; it does not fabricate success. No live-Gemini tests are claimed without an actual API key.
+
+## Security and limitations
+
+- Set `GEMINI_API_KEY` only in Render environment variables / local `.env`; never in browser code, `config.js`, or Git.
+- Free-tier in-memory rate limiting protects the Gemini quota against basic traffic, but is not distributed DDoS protection.
+- FAISS/BM25 indexes live in memory and are rebuilt on first request after service restarts. PDFs are packaged in the Docker image. Rebuild/redeploy to add PDFs.
+- Users are not allowed to upload their own private PDFs to the public demo.
+- Gemini API free-tier data can be used by the provider to improve products; use **synthetic or public** documents only.
+- The eight Northstar policy PDFs are **synthetic demonstrations**, not actual company policies. Accuracy and performance are not asserted without measurements.
