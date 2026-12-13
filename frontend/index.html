@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Advanced Agentic RAG Knowledge Assistant — Interactive Demo</title>
+  <title>Advanced Agentic RAG Knowledge Assistant — Live Gemini AI</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f172a'/%3E%3Cpath d='M18 22h28M18 32h20M18 42h24' stroke='%2360a5fa' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E" />
-  <meta name="description" content="Interactive demo of the LangGraph Agentic RAG pipeline with Hybrid Retrieval (BM25 + Vector), Reciprocal Rank Fusion, Cross-Encoder Reranking, Self-Reflective Grading, and Query Rewriting." />
+  <meta name="description" content="Live Gemini-powered LangGraph RAG with PDF source citations, hybrid BM25 and FAISS retrieval, RRF, AI reranking, grading and query rewriting." />
   <script src="https://cdn.tailwindcss.com"></script>
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
@@ -95,7 +95,7 @@
             <div>
               <h2 class="text-sm sm:text-base font-semibold text-white">Ready to query Northstar Technologies policies</h2>
               <p class="text-sm text-slate-300 mt-1 leading-relaxed">
-                The browser demo searches a snapshot of <strong class="text-white">8 policy PDFs</strong> from <code class="text-xs bg-slate-800 px-1.5 py-0.5 rounded text-blue-300">backend/data/documents/</code>. Ask a question to see page citations and the simulated retrieval steps, or connect the Backend API to query your own indexed PDFs.
+                Ask the real Gemini-powered assistant questions about <strong class="text-white">8 policy PDFs</strong> in <code class="text-xs bg-slate-800 px-1.5 py-0.5 rounded text-blue-300">backend/data/documents/</code>. The backend retrieves source passages, checks relevance, and returns source-backed answers. If the API is unavailable, you will see an error rather than a simulated answer.
               </p>
             </div>
 

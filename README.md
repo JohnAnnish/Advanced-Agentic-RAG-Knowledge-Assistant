@@ -14,9 +14,9 @@ flowchart TD
     IDX -->|Yes| SEARCH
     FAISS --> SEARCH[LangGraph retrieve]
     BM25 --> SEARCH
-    SEARCH --> RRF[RRF combines rankings]
-    RRF --> MMR[FAISS MMR semantic candidates]
-    MMR --> RR[Gemini AI reranker]
+    SEARCH --> MMR[FAISS MMR semantic candidates]
+    MMR --> RRF[RRF fuses MMR vector and BM25 candidates]
+    RRF --> RR[Gemini AI reranker]
     RR --> G{Gemini relevance grader}
     G -->|Insufficient, retry available| REWRITE[Gemini query rewrite]
     REWRITE --> SEARCH

@@ -26,3 +26,8 @@ jobs:
         run: cd backend && python -m pytest -q
       - name: Build actual Docker image
         run: docker build -t agentic-rag-verification ./backend
+      - name: Run container health smoke test (no Gemini calls)
+        run: |
+          docker run -d --name agentic-rag-test -p 10000:10000 -e PORT=10000 agentic-rag-verification
+          curl --retry 15 --retry-connrefused --retry-delay 2 -fsS http://localhost:10000/health
+          docker rm -f agentic-rag-test

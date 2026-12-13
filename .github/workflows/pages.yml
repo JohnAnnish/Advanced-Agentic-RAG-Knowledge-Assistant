@@ -1,4 +1,4 @@
-name: Deploy Static Demo to GitHub Pages
+name: Deploy Live Gemini RAG Frontend to GitHub Pages
 
 on:
   push:
