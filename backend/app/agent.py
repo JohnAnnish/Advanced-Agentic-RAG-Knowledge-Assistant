@@ -1,162 +1,109 @@
-from typing import Annotated, Literal
-
-from langchain_core.messages import AIMessage
-from langchain_core.prompts import ChatPromptTemplate
-from langgraph.graph import StateGraph, START, END
-from pydantic import BaseModel
+from typing import Literal
 from typing_extensions import TypedDict
+from pydantic import BaseModel, Field
+from langgraph.graph import StateGraph, START, END
+from langchain_core.prompts import ChatPromptTemplate
 
 from .config import settings
-from .llm import llm
-from .retrieval import HybridRetriever
-
-
-class AgentState(TypedDict):
-    messages: Annotated[list, lambda old, new: old + new]
-    query: str
-    documents: list
-    grade: str
-    attempts: int
 
 
 class Grade(BaseModel):
-    relevant: Literal["yes", "no"]
+    sufficient: bool = Field(description="Whether the passages sufficiently support answering the user's question")
 
 
-grader = llm.with_structured_output(Grade)
-
-rewrite_prompt = ChatPromptTemplate.from_template(
-    """
-    Rewrite this question into a precise search query.
-    Keep the original meaning. Do not answer it.
-
-    Question:
-    {question}
-    """
-)
-
-answer_prompt = ChatPromptTemplate.from_template(
-    """
-    You are an enterprise knowledge assistant.
-
-    Answer using only the supplied context.
-    If the context is insufficient, say so.
-
-    Cite sources in this format:
-    [filename, page N]
-
-    Question:
-    {question}
-
-    Context:
-    {context}
-    """
-)
+class Answer(BaseModel):
+    answer: str = Field(description="Answer using only supplied passage content, with inline [1], [2] citations")
 
 
-def build_graph(retriever: HybridRetriever):
+class AgentState(TypedDict):
+    original_question: str
+    search_query: str
+    documents: list
+    sufficient: bool
+    attempts: int
+    rewritten: bool
+    answer: str
+    citations: list
+    trace: list
+
+
+def build_graph(retriever, llm):
+    grade_model = llm.with_structured_output(Grade)
+    answer_model = llm.with_structured_output(Answer)
 
     def retrieve(state: AgentState):
-        documents = retriever.retrieve(state["query"])
-        documents = retriever.rerank(
-            state["query"],
-            documents,
-        )
-
-        return {
-            "documents": documents,
-            "attempts": state["attempts"] + 1,
-        }
+        candidates = retriever.search(state["search_query"])
+        docs = retriever.rerank(state["original_question"], candidates)
+        trace = state["trace"] + [{
+            "stage": "hybrid_retrieval",
+            "query": state["search_query"],
+            "candidate_count": len(candidates),
+            "selected_count": len(docs),
+        }]
+        return {"documents": docs, "attempts": state["attempts"] + 1, "trace": trace}
 
     def grade(state: AgentState):
-        context = "\n\n".join(
-            document.page_content
-            for document in state["documents"]
+        passages = "\n\n".join(d.page_content[:800] for d in state["documents"])
+        if not passages:
+            return {"sufficient": False, "trace": state["trace"] + [{"stage": "relevance_grade", "sufficient": False}]}
+        result = grade_model.invoke(
+            "Do these retrieved passages contain sufficient explicit information to answer "
+            "the entire question? Judge conservatively.\n"
+            f"Question: {state['original_question']}\nPassages:\n{passages}"
         )
-
-        result = grader.invoke(
-            f"""
-            Question:
-            {state["query"]}
-
-            Retrieved context:
-            {context}
-
-            Are these documents sufficient and relevant?
-            """
-        )
-
-        return {"grade": result.relevant}
+        return {"sufficient": result.sufficient, "trace": state["trace"] + [
+            {"stage": "relevance_grade", "sufficient": result.sufficient}
+        ]}
 
     def rewrite(state: AgentState):
-        response = (
-            rewrite_prompt | llm
-        ).invoke(
-            {"question": state["query"]}
+        prompt = (
+            "Rewrite the question into one concise, specific document search query. "
+            "Do not answer or introduce facts.\n"
+            f"Original question: {state['original_question']}\n"
+            f"Previous search: {state['search_query']}"
         )
-
-        return {"query": response.content}
+        revised = llm.invoke(prompt).content.strip()
+        if not isinstance(revised, str) or not revised:
+            revised = state["original_question"]
+        return {"search_query": revised[:300], "rewritten": True,
+                "trace": state["trace"] + [{"stage": "query_rewrite", "query": revised[:300]}]}
 
     def generate(state: AgentState):
+        if not state["sufficient"] or not state["documents"]:
+            return {"answer": "I couldn't find enough evidence in the uploaded documents to answer that question.",
+                    "citations": []}
+        citations = []
         context = []
-
-        for document in state["documents"]:
-            source = document.metadata.get(
-                "source", "unknown"
-            )
-            page = document.metadata.get(
-                "page", "unknown"
-            )
-
-            context.append(
-                f"Source: {source}, Page: {page}\n"
-                f"{document.page_content}"
-            )
-
-        response = (
-            answer_prompt | llm
-        ).invoke(
-            {
-                "question": state["query"],
-                "context": "\n\n".join(context),
-            }
+        for i, doc in enumerate(state["documents"], start=1):
+            source = doc.metadata["source"]
+            page = int(doc.metadata.get("page", 0)) + 1
+            citations.append({"id": i, "source": source, "page": page})
+            context.append(f"[{i}] {source} page {page}:\n{doc.page_content}")
+        response = answer_model.invoke(
+            "Use ONLY the cited passages to answer the original question. "
+            "Cite each factual claim inline with [1], [2], etc. If any part "
+            "is unsupported, state that explicitly. Never invent policies or citations.\n"
+            f"Question: {state['original_question']}\n\n" + "\n\n".join(context)
         )
-
-        return {
-            "messages": [
-                AIMessage(content=response.content)
-            ]
-        }
+        # Only publish source labels actually referenced by the response.
+        import re
+        used = set(int(i) for i in re.findall(r"\[(\d+)\]", response.answer))
+        valid = {c["id"] for c in citations}
+        if used - valid:
+            raise ValueError("Model returned a nonexistent citation")
+        return {"answer": response.answer, "citations": [c for c in citations if c["id"] in used]}
 
     def route(state: AgentState):
-        if state["grade"] == "yes":
+        if state["sufficient"] or state["attempts"] >= settings.max_attempts:
             return "generate"
-
-        if state["attempts"] >= settings.max_attempts:
-            return "generate"
-
         return "rewrite"
 
-    builder = StateGraph(AgentState)
-
-    builder.add_node("retrieve", retrieve)
-    builder.add_node("grade", grade)
-    builder.add_node("rewrite", rewrite)
-    builder.add_node("generate", generate)
-
-    builder.add_edge(START, "retrieve")
-    builder.add_edge("retrieve", "grade")
-
-    builder.add_conditional_edges(
-        "grade",
-        route,
-        {
-            "generate": "generate",
-            "rewrite": "rewrite",
-        },
-    )
-
-    builder.add_edge("rewrite", "retrieve")
-    builder.add_edge("generate", END)
-
-    return builder.compile()
+    graph = StateGraph(AgentState)
+    for name, fn in [("retrieve", retrieve), ("grade", grade), ("rewrite", rewrite), ("generate", generate)]:
+        graph.add_node(name, fn)
+    graph.add_edge(START, "retrieve")
+    graph.add_edge("retrieve", "grade")
+    graph.add_conditional_edges("grade", route, {"rewrite": "rewrite", "generate": "generate"})
+    graph.add_edge("rewrite", "retrieve")
+    graph.add_edge("generate", END)
+    return graph.compile()

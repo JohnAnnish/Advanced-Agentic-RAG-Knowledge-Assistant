@@ -1,14 +1,20 @@
 services:
-  # The FastAPI Web Service (100% Free Tier)
   - type: web
     name: agentic-rag-api
-    env: docker
+    runtime: docker
     plan: free
     region: oregon
     dockerContext: ./backend
     dockerfilePath: ./backend/Dockerfile
+    healthCheckPath: /health
     envVars:
-      - key: OPENAI_API_KEY
-        sync: false # Render will prompt you to enter this in the dashboard
-      - key: DATABASE_URL
-        value: "sqlite:///./dummy.db" # Dummy value since we fallback to FAISS locally
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.8-flash
+      - key: GEMINI_EMBEDDING_MODEL
+        value: models/gemini-embedding-001
+      - key: CORS_ORIGINS
+        value: https://johnannish.github.io
+      - key: MAX_ATTEMPTS
+        value: "2"

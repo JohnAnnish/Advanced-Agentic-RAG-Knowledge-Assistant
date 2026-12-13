@@ -1,107 +1,70 @@
+import re
 from collections import defaultdict
-
 from rank_bm25 import BM25Okapi
-from sentence_transformers import CrossEncoder
+from pydantic import BaseModel, Field
+from langchain_community.vectorstores import FAISS
 
 from .config import settings
 
 
+def tokenize(text: str):
+    return re.findall(r"[a-z0-9]+", text.lower())
+
+
+def reciprocal_rank_fusion(lists, k=60):
+    scores = defaultdict(float)
+    documents = {}
+    for items in lists:
+        for position, doc in enumerate(items, 1):
+            identifier = doc.metadata["chunk_id"]
+            scores[identifier] += 1.0 / (k + position)
+            documents[identifier] = doc
+    return [documents[i] for i in sorted(scores, key=scores.get, reverse=True)]
+
+
+class RerankSelection(BaseModel):
+    # Gemini chooses a relevance ordering; no local neural network download.
+    indices: list[int] = Field(description="Indices of the most relevant context passages, ordered by relevance")
+
+
 class HybridRetriever:
-
-    def __init__(self, vector_store):
-        self.vector_store = vector_store
-        self.bm25 = None
-        self.documents = []
-        self.reranker = CrossEncoder(
-            "BAAI/bge-reranker-base"
-        )
-
-    def build_bm25(self, documents):
-        self.documents = documents
-        tokenized = [
-            d.page_content.lower().split()
-            for d in documents
-        ]
-        self.bm25 = BM25Okapi(tokenized)
-
-    def bm25_search(self, query):
-        if not self.bm25:
-            return []
-
-        scores = self.bm25.get_scores(
-            query.lower().split()
-        )
-
-        ranked = sorted(
-            enumerate(scores),
-            key=lambda x: x[1],
-            reverse=True,
-        )[:settings.top_k_bm25]
-
-        return [
-            self.documents[index]
-            for index, _ in ranked
-        ]
-
-    def vector_search(self, query):
-        return self.vector_store.similarity_search(
-            query,
-            k=settings.top_k_vector,
-        )
-
-    def rrf(self, ranked_lists, k=60):
-        scores = defaultdict(float)
-        documents = {}
-
-        for ranked_docs in ranked_lists:
-            for rank, document in enumerate(
-                ranked_docs,
-                start=1,
-            ):
-                key = (
-                    document.metadata.get("source", ""),
-                    document.metadata.get("page", -1),
-                    document.page_content[:100],
-                )
-                scores[key] += 1 / (k + rank)
-                documents[key] = document
-
-        ordered = sorted(
-            scores.items(),
-            key=lambda item: item[1],
-            reverse=True,
-        )
-
-        return [
-            documents[key]
-            for key, _ in ordered
-        ]
-
-    def retrieve(self, query):
-        candidates = self.rrf([
-            self.bm25_search(query),
-            self.vector_search(query),
-        ])
-        return candidates[:settings.top_k_vector]
-
-    def rerank(self, query, documents):
+    def __init__(self, documents, embeddings, llm):
         if not documents:
-            return []
+            raise ValueError("No document content found")
+        self.documents = documents
+        self.vectorstore = FAISS.from_documents(documents, embeddings)
+        self.bm25 = BM25Okapi([tokenize(doc.page_content) for doc in documents])
+        self.llm = llm
 
-        pairs = [
-            [query, document.page_content]
-            for document in documents
-        ]
-
-        scores = self.reranker.predict(pairs)
-
-        ranked = sorted(
-            zip(documents, scores),
-            key=lambda item: item[1],
-            reverse=True,
+    def search(self, question, top_k=8):
+        # One vector query also obtains diverse semantic candidates via native MMR.
+        vector_docs = self.vectorstore.max_marginal_relevance_search(
+            question, k=min(8, len(self.documents)),
+            fetch_k=min(16, len(self.documents)), lambda_mult=0.6,
         )
+        scores = self.bm25.get_scores(tokenize(question))
+        lexical_order = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)
+        bm25_docs = [self.documents[i] for i in lexical_order[:12] if scores[i] > 0]
+        return reciprocal_rank_fusion([vector_docs, bm25_docs])[:top_k]
 
-        return [
-            document
-            for document, _ in ranked[:settings.final_k]
-        ]
+    def rerank(self, question, candidates):
+        if not candidates:
+            return []
+        numbered = "\n\n".join(
+            f"[{i}] {doc.page_content[:700]}" for i, doc in enumerate(candidates)
+        )
+        prompt = (
+            "You are a relevance reranker. Rank passages by how directly they answer "
+            "the question. Return the indices in descending relevance order. "
+            "Only use listed indices, never invent passages.\n"
+            f"Question: {question}\nPassages:\n{numbered}"
+        )
+        result = self.llm.with_structured_output(RerankSelection).invoke(prompt)
+        seen, ordered = set(), []
+        for i in result.indices:
+            if isinstance(i, int) and 0 <= i < len(candidates) and i not in seen:
+                seen.add(i)
+                ordered.append(candidates[i])
+        # Valid candidates not selected are not invented; keep deterministic order.
+        ordered.extend(candidates[i] for i in range(len(candidates)) if i not in seen)
+        return ordered[:settings.final_k]
